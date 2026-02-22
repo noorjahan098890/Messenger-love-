@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Murad's Pro Messenger</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-storage-compat.js"></script>
+    
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #0b141a; color: white; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        
+        /* পাসওয়ার্ড প্রোটেকশন স্ক্রিন */
+        #pass-screen { position: fixed; inset: 0; background: #0b141a; display: flex; align-items: center; justify-content: center; z-index: 3000; }
+        .pass-box { background: #202c33; padding: 30px; border-radius: 12px; text-align: center; }
+
+        /* Auth/App UI */
+        #auth-screen { position: fixed; inset: 0; background: #0b141a; display: none; align-items: center; justify-content: center; z-index: 2000; }
+        #sidebar { width: 30%; background: #111b21; display: none; flex-direction: column; border-right: 1px solid #333; }
+        #main-chat { flex: 1; display: none; flex-direction: column; background: #0b141a; }
+        
+        .header { background: #202c33; padding: 15px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+        #chat-box { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 15px; }
+        
+        /* মেসেজ ডিজাইন */
+        .msg { padding: 10px; border-radius: 10px; max-width: 70%; position: relative; cursor: pointer; }
+        .my-msg { background: #005c4b; align-self: flex-end; }
+        .other-msg { background: #202c33; align-self: flex-start; }
+        .time { font-size: 10px; color: #bbb; display: block; margin-top: 5px; }
+        .status { font-size: 10px; color: #00d4ff; float: right; margin-left: 5px; }
+        
+        .reply-preview { background: rgba(0,0,0,0.2); border-left: 3px solid #00a884; padding: 5px; font-size: 12px; margin-bottom: 5px; }
+        
+        .footer { padding: 15px; background: #202c33; display: flex; gap: 10px; align-items: center; }
+        input[type="text"] { flex: 1; padding: 10px; border-radius: 8px; border: none; background: #2a3942; color: white; }
+        
+        .unsend-btn { color: #ff4d4d; font-size: 10px; cursor: pointer; display: none; margin-top: 5px; }
+        .msg:hover .unsend-btn { display: block; }
+    </style>
+</head>
+<body>
+
+<div id="pass-screen">
+    <div class="pass-box">
+        <h3>Enter Site Password</h3>
+        <input type="password" id="sitePass" placeholder="Password">
+        <button onclick="checkSitePass()">Enter</button>
+    </div>
+</div>
+
+<div id="auth-screen">
+    <div style="background: #202c33; padding: 25px; border-radius: 10px; width: 300px;">
+        <h2 id="auth-title">Login</h2>
+        <input type="email" id="email" placeholder="Email">
+        <input type="password" id="pass" placeholder="Password">
+        <input type="text" id="username" placeholder="Username (For Register)" style="display:none">
+        <button onclick="handleAuth()" id="auth-btn">Login</button>
+        <p onclick="toggleAuth()" style="font-size: 12px; cursor: pointer; margin-top: 10px; color: #00d4ff;">Create an account?</p>
+    </div>
+</div>
+
+<div id="sidebar">
+    <div class="header"><span id="myTitle">User</span> <button onclick="auth.signOut()">Logout</button></div>
+    <div id="user-list"></div>
+</div>
+
+<div id="main-chat">
+    <div class="header" id="chat-target">Select User</div>
+    <div id="chat-box"></div>
+    <div id="reply-bar" style="display:none; background: #1e2a30; padding: 5px 15px; font-size: 12px;">
+        Replying to... <span onclick="cancelReply()" style="float:right; cursor:pointer">X</span>
+    </div>
+    <div class="footer">
+        <label style="cursor:pointer">📎<input type="file" id="fileInput" style="display:none" onchange="sendFile()"></label>
+        <input type="text" id="msgInput" placeholder="Type a message...">
+        <button onclick="sendMsg()">➤</button>
+    </div>
+</div>
+
+<script>
+    // আপনার Firebase কনফিগ এখানে দিন
+    const firebaseConfig = {
+        apiKey: "AIzaSyD2eTZic-v3f0B38deNKaOwklNvZjLmzCU",
+        authDomain: "murad-s.firebaseapp.com",
+        projectId: "murad-s",
+        storageBucket: "murad-s.appspot.com",
+        messagingSenderId: "227761216470",
+        appId: "1:227761216470:web:8435f6e7b8f554d3dda277"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.database();
+    const storage = firebase.storage();
+
+    let myName = "";
+    let targetUser = "";
+    let isRegister = false;
+    let replyTo = null;
+
+    // ১. সাইট পাসওয়ার্ড চেক
+    function checkSitePass() {
+        if(document.getElementById('sitePass').value === "QWERTYuiop") {
+            document.getElementById('pass-screen').style.display = 'none';
+            document.getElementById('auth-screen').style.display = 'flex';
+        } else { alert("Wrong Password!"); }
+    }
+
+    function toggleAuth() {
+        isRegister = !isRegister;
+        document.getElementById('auth-title').innerText = isRegister ? "Register" : "Login";
+        document.getElementById('username').style.display = isRegister ? "block" : "none";
+        document.getElementById('auth-btn').innerText = isRegister ? "Sign Up" : "Login";
+    }
+
+    async function handleAuth() {
+        const e = document.getElementById('email').value;
+        const p = document.getElementById('pass').value;
+        try {
+            if(isRegister) {
+                const u = document.getElementById('username').value;
+                const res = await auth.createUserWithEmailAndPassword(e, p);
+                await db.ref('users/'+res.user.uid).set({username: u});
+                await db.ref('usernames/'+u).set(res.user.uid);
+                await res.user.sendEmailVerification();
+                alert("Verify email then login!");
+                auth.signOut();
+            } else {
+                const res = await auth.signInWithEmailAndPassword(e, p);
+                if(!res.user.emailVerified) { alert("Verify email!"); auth.signOut(); }
+            }
+        } catch(err) { alert(err.message); }
+    }
+
+    auth.onAuthStateChanged(async user => {
+        if(user && user.emailVerified) {
+            const snap = await db.ref('users/'+user.uid).once('value');
+            myName = snap.val().username;
+            document.getElementById('myTitle').innerText = myUsername = myName;
+            document.getElementById('auth-screen').style.display = 'none';
+            document.getElementById('sidebar').style.display = 'flex';
+            document.getElementById('main-chat').style.display = 'flex';
+            loadUsers();
+        } else {
+            document.getElementById('auth-screen').style.display = 'flex';
+            document.getElementById('sidebar').style.display = 'none';
+            document.getElementById('main-chat').style.display = 'none';
+        }
+    });
+
+    function loadUsers() {
+        db.ref('usernames').on('value', snap => {
+            const list = document.getElementById('user-list');
+            list.innerHTML = "";
+            snap.forEach(c => {
+                if(c.key !== myName) {
+                    let d = document.createElement('div');
+                    d.className = 'user-item';
+                    d.innerText = c.key;
+                    d.onclick = () => { targetUser = c.key; loadMsgs(); };
+                    list.appendChild(d);
+                }
+            });
+        });
+    }
+
+    function sendMsg() {
+        const text = document.getElementById('msgInput').value;
+        if(!text || !targetUser) return;
+        const chatId = [myName, targetUser].sort().join("_");
+        const msgData = {
+            sender: myName,
+            text: text,
+            time: new Date().toLocaleTimeString(),
+            timestamp: Date.now(),
+            seen: false,
+            replyTo: replyTo
+        };
+        db.ref('chats/'+chatId).push(msgData);
+        document.getElementById('msgInput').value = "";
+        cancelReply();
+    }
+
+    async function sendFile() {
+        const file = document.getElementById('fileInput').files[0];
+        if(!file || !targetUser) return;
+        const ref = storage.ref(`files/${Date.now()}_${file.name}`);
+        await ref.put(file);
+        const url = await ref.getDownloadURL();
+        const chatId = [myName, targetUser].sort().join("_");
+        db.ref('chats/'+chatId).push({
+            sender: myName,
+            file: url,
+            fileName: file.name,
+            time: new Date().toLocaleTimeString(),
+            timestamp: Date.now(),
+            seen: false
+        });
+    }
+
+    function loadMsgs() {
+        const chatId = [myName, targetUser].sort().join("_");
+        document.getElementById('chat-target').innerText = "Chatting with: " + targetUser;
+        db.ref('chats/'+chatId).on('value', snap => {
+            const box = document.getElementById('chat-box');
+            box.innerHTML = "";
+            snap.forEach(c => {
+                const m = c.val();
+                if(m.sender !== myName && !m.seen) db.ref(`chats/${chatId}/${c.key}`).update({seen: true, seenTime: new Date().toLocaleTimeString()});
+                
+                let d = document.createElement('div');
+                d.className = `msg ${m.sender === myName ? 'my-msg' : 'other-msg'}`;
+                
+                let content = "";
+                if(m.replyTo) content += `<div class="reply-preview">${m.replyTo}</div>`;
+                content += m.file ? `<a href="${m.file}" target="_blank" style="color:white">${m.fileName}</a>` : m.text;
+                content += `<span class="time">${m.time} ${m.seen ? '<span class="status">Seen '+m.seenTime+'</span>' : ''}</span>`;
+                
+                if(m.sender === myName) content += `<span class="unsend-btn" onclick="unsend('${c.key}')">Unsend</span>`;
+                
+                d.innerHTML = content;
+                d.oncontextmenu = (e) => { e.preventDefault(); setReply(m.text || "File"); };
+                box.appendChild(d);
+            });
+            box.scrollTop = box.scrollHeight;
+        });
+    }
+
+    function unsend(key) {
+        const chatId = [myName, targetUser].sort().join("_");
+        db.ref(`chats/${chatId}/${key}`).remove();
+    }
+
+    function setReply(text) {
+        replyTo = text;
+        document.getElementById('reply-bar').style.display = 'block';
+        document.getElementById('reply-bar').innerText = "Replying to: " + text;
+    }
+
+    function cancelReply() { replyTo = null; document.getElementById('reply-bar').style.display = 'none'; }
+</script>
+</body>
+</html>
